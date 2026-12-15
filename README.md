@@ -39,6 +39,7 @@ flowchart LR
 efficient-rl-infra/
 ├── configs/
 │   ├── smoke_5070.yaml          # 本地 12GB 显存冒烟配置（0.5B、小 group_size、短上下文）
+│   ├── train_l4.yaml            # Colab L4 (24GB) 适配配置（1.5B、LoRA/BF16、vLLM + Triton Loss）
 │   └── train_a100.yaml          # Colab A100/H100 全量实验配置（3B/7B、LoRA/BF16、Triton Loss）
 ├── notebooks/
 │   └── colab_runner.ipynb       # 一键挂载 Drive、git pull、运行实验并持久化断点与指标

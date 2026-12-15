@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import copy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime
 import json
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -277,12 +279,49 @@ def load_prompts(dataset_cfg: dict[str, Any], batch_size: int) -> list[str]:
     return [template.format(a=17 + i * 3, b=29 + i * 5) for i in range(batch_size)]
 
 
+def build_run_id(tag: str) -> str:
+    """Build a timestamped run identifier (`YYYYMMDD_HHMMSS_tag`)."""
+    safe_tag = "".join(c if (c.isalnum() or c in "-_") else "_" for c in tag).strip("_")
+    assert safe_tag, f"Invalid run tag: {tag!r}"
+    return f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{safe_tag}"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run single-GPU GRPO post-training loop.")
     parser.add_argument("--config", type=str, required=True, help="Path to YAML config.")
+    parser.add_argument(
+        "--run-id",
+        type=str,
+        default=None,
+        help="Unique run ID (defaults to YYYYMMDD_HHMMSS_<tag>).",
+    )
+    parser.add_argument(
+        "--run-tag",
+        type=str,
+        default=None,
+        help="Tag appended to auto-generated run ID (defaults to config file stem).",
+    )
     parser.add_argument("--checkpoint-dir", type=str, default=None, help="Override checkpoint directory.")
     parser.add_argument("--output-dir", type=str, default=None, help="Override metrics output directory.")
     parser.add_argument("--num-steps", type=int, default=None, help="Override number of training steps.")
+    parser.add_argument("--save-every", type=int, default=None, help="Override checkpoint save interval.")
+    parser.add_argument(
+        "--use-swanlab",
+        action="store_true",
+        help="Enable SwanLab online logging (uses SWANLAB_API_KEY env var or saved login).",
+    )
+    parser.add_argument(
+        "--swanlab-project",
+        type=str,
+        default="efficient-rl-infra",
+        help="SwanLab project name when SwanLab logging is enabled.",
+    )
+    parser.add_argument(
+        "--swanlab-name",
+        type=str,
+        default=None,
+        help="Optional SwanLab experiment name (defaults to run_id).",
+    )
     args = parser.parse_args()
 
     cfg_raw = yaml.safe_load(Path(args.config).read_text())
@@ -290,15 +329,66 @@ def main() -> None:
     grpo_cfg = GRPOConfig.from_dict(cfg_raw["grpo"])
     dataset_cfg = cfg_raw.get("dataset", {})
 
+    run_id = args.run_id or build_run_id(args.run_tag or Path(args.config).stem)
+    assert run_id.strip(), "run_id must be non-empty"
+
     if args.checkpoint_dir is not None:
         grpo_cfg.checkpoint_dir = args.checkpoint_dir
+    else:
+        grpo_cfg.checkpoint_dir = str(Path(grpo_cfg.checkpoint_dir) / run_id)
+
     if args.output_dir is not None:
         grpo_cfg.output_dir = args.output_dir
+    else:
+        grpo_cfg.output_dir = str(Path(grpo_cfg.output_dir) / run_id)
+
     if args.num_steps is not None:
         grpo_cfg.num_steps = args.num_steps
+    if args.save_every is not None:
+        grpo_cfg.save_every = args.save_every
 
+    assert grpo_cfg.num_steps >= 1, "num_steps must be >= 1"
+    assert grpo_cfg.save_every >= 1, "save_every must be >= 1"
+
+    ckpt_dir = Path(grpo_cfg.checkpoint_dir)
     out_dir = Path(grpo_cfg.output_dir)
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    effective_config: dict[str, Any] = {
+        "run_id": run_id,
+        "config_file": args.config,
+        "rollout": asdict(rollout_cfg),
+        "grpo": asdict(grpo_cfg),
+        "dataset": dataset_cfg,
+    }
+    config_snapshot_path = out_dir / "config_snapshot.yaml"
+    config_snapshot_path.write_text(yaml.safe_dump(effective_config, sort_keys=False))
+    print(f"Run ID: {run_id}", flush=True)
+    print(f"Saved effective config snapshot to {config_snapshot_path}", flush=True)
+
+    swanlab_api_key = os.environ.get("SWANLAB_API_KEY")
+    swanlab_run = None
+    swanlab_mod = None
+    if args.use_swanlab or swanlab_api_key:
+        import swanlab as swanlab_mod
+
+        if swanlab_api_key:
+            swanlab_mod.login(api_key=swanlab_api_key)
+        swanlab_experiment_name = args.swanlab_name or run_id
+        swanlab_run = swanlab_mod.init(
+            project=args.swanlab_project,
+            name=swanlab_experiment_name,
+            config=effective_config,
+            mode="online",
+            on_online_error="raise",
+            public=True,
+        )
+        print(
+            f"SwanLab Experiment: {swanlab_experiment_name} | "
+            f"Dashboard URL (Mobile Accessible): {swanlab_run.url}",
+            flush=True,
+        )
 
     trainer = GRPOTrainer(rollout_cfg, grpo_cfg)
     history: list[dict[str, float]] = []
@@ -308,6 +398,19 @@ def main() -> None:
         prompts = load_prompts(dataset_cfg, grpo_cfg.batch_size)
         metrics = trainer.train_step(prompts, step)
         history.append(metrics)
+        if swanlab_run is not None and swanlab_mod is not None:
+            stage_dicts = trainer.profiler.to_dicts()
+            log_payload: dict[str, float] = {
+                "train/loss": metrics["loss"],
+                "train/reward_mean": metrics["reward_mean"],
+                "train/grad_norm": metrics["grad_norm"],
+                "perf/rollout_tok_per_s": metrics["rollout_tok_per_s"],
+                "perf/peak_vram_mb": metrics["peak_vram_mb"],
+            }
+            for s in stage_dicts:
+                log_payload[f"stage/{s['stage']}_latency_s"] = float(s["elapsed_s"])
+                log_payload[f"stage/{s['stage']}_peak_vram_mb"] = float(s["peak_mem_mb"])
+            swanlab_mod.log(log_payload, step=int(metrics["step"]))
         print(
             f"[Step {int(metrics['step'])}/{grpo_cfg.num_steps}] "
             f"loss={metrics['loss']:.4f} reward={metrics['reward_mean']:.3f} "
@@ -321,11 +424,20 @@ def main() -> None:
     metrics_file = out_dir / "train_metrics.json"
     metrics_file.write_text(
         json.dumps(
-            {"history": history, "last_step_stages": trainer.profiler.to_dicts()},
+            {
+                "run_id": run_id,
+                "history": history,
+                "last_step_stages": trainer.profiler.to_dicts(),
+            },
             indent=2,
         )
     )
     print(f"\nSaved metrics to {metrics_file}")
+
+    if swanlab_run is not None:
+        dashboard_url = swanlab_run.url
+        swanlab_run.finish()
+        print(f"SwanLab Dashboard URL (Mobile Accessible): {dashboard_url}")
 
 
 if __name__ == "__main__":

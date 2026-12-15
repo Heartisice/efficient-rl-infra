@@ -14,6 +14,8 @@ hf_cache/
 data/
 logs/
 wandb/
+swanlog/
+drive/
 runs/
 
 *.parquet

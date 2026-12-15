@@ -1,0 +1,38 @@
+# Colab / Cloud L4 (24GB VRAM) Experiment Config
+# Focus: 1.5B model, BF16 + LoRA, vLLM Prefix Caching (0.35 GPU util), Triton Fused GRPO Loss,
+# and per-run Google Drive persistence (override --checkpoint-dir / --output-dir via CLI).
+
+rollout:
+  model_name_or_path: "Qwen/Qwen2.5-1.5B-Instruct"
+  backend: "vllm"
+  dtype: "bf16"
+  group_size: 4
+  max_prompt_len: 256
+  max_new_tokens: 256
+  temperature: 0.9
+  top_p: 0.95
+  enable_prefix_caching: true
+  gpu_memory_utilization: 0.35
+  cache_dir: "hf_cache"
+
+grpo:
+  learning_rate: 5.0e-6
+  group_size: 4
+  batch_size: 2
+  num_steps: 50
+  clip_eps: 0.2
+  kl_beta: 0.04
+  grad_accum_steps: 2
+  logprob_chunk_size: 2
+  max_grad_norm: 1.0
+  loss_backend: "triton"
+  use_lora: true
+  lora_r: 16
+  lora_alpha: 32
+  checkpoint_dir: "checkpoints/train_l4"          # Override on Colab Drive via --checkpoint-dir
+  output_dir: "outputs/train_l4"                  # Override on Colab Drive via --output-dir
+  save_every: 10
+
+dataset:
+  prompt_file: null                               # Set via YAML or CLI to JSONL dataset path
+  prompt_template: "Reason carefully step by step and enclose your final numeric answer in <answer>...</answer>: Find ({a} + {b}) * ({b} - {a})."
