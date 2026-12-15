@@ -1,0 +1,59 @@
+# ==========================================
+# Model Weights, Datasets & Runtime Caches
+# ==========================================
+*.pt
+*.pth
+*.safetensors
+*.bin
+*.ckpt
+*.onnx
+
+checkpoints/
+outputs/
+hf_cache/
+data/
+logs/
+wandb/
+runs/
+
+*.parquet
+*.jsonl
+*.csv
+*.tsv
+*.xlsx
+*.h5
+*.hdf5
+
+# ==========================================
+# Torch / CUDA / Triton Profiler Traces
+# ==========================================
+*.json.gz
+profiler_traces/
+.triton/
+
+# ==========================================
+# Virtual Environments & Secrets
+# ==========================================
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# ==========================================
+# Python, Packaging & Notebook Cache
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db

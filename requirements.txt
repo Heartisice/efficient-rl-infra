@@ -1,0 +1,11 @@
+torch>=2.4.0
+transformers>=4.46.0
+accelerate>=1.0.0
+peft>=0.13.0
+datasets>=3.0.0
+pyyaml>=6.0
+triton>=3.0.0
+tqdm>=4.66.0
+
+# Note: Install vLLM separately matching your CUDA / PyTorch runtime environment:
+#   pip install vllm

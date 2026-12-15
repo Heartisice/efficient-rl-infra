@@ -1,0 +1,37 @@
+# Local 12GB VRAM Smoke Test Config (e.g., RTX 5070 12GB)
+# Focus: 0.5B model, small group_size, short context, chunked logprobs
+
+rollout:
+  model_name_or_path: "Qwen/Qwen2.5-0.5B-Instruct"
+  backend: "hf"                  # Switch to "vllm" on Linux with vLLM installed
+  dtype: "bf16"
+  group_size: 4
+  max_prompt_len: 256
+  max_new_tokens: 128
+  temperature: 0.8
+  top_p: 0.95
+  enable_prefix_caching: true
+  gpu_memory_utilization: 0.60
+  cache_dir: "hf_cache"
+
+grpo:
+  learning_rate: 1.0e-5
+  group_size: 4
+  batch_size: 2
+  num_steps: 5
+  clip_eps: 0.2
+  kl_beta: 0.04
+  grad_accum_steps: 2
+  logprob_chunk_size: 2          # Caps peak [chunk, T, V] logit memory under 12GB
+  max_grad_norm: 1.0
+  loss_backend: "torch"          # Switch to "triton" to test fused Triton GRPO loss
+  use_lora: true
+  lora_r: 8
+  lora_alpha: 16
+  checkpoint_dir: "checkpoints/smoke_5070"
+  output_dir: "outputs/smoke_5070"
+  save_every: 5
+
+dataset:
+  prompt_file: null              # Set to relative/CLI dataset .jsonl path for real data
+  prompt_template: "Solve step by step and wrap the final answer in <answer>...</answer>: Compute {a} * {b} + 13."
